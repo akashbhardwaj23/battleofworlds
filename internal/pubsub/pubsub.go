@@ -10,9 +10,17 @@ import (
 
 type SimpleQueueType string
 
+type AckType string
+
 const (
 	Durable   SimpleQueueType = "durable"
 	Transient SimpleQueueType = "transient"
+)
+
+const (
+	Ack         AckType = "Ack"
+	NackRequeue AckType = "NackRequeue"
+	NackDiscard AckType = "NackDiscard"
 )
 
 func PublishJSON[T any](ch *amqp.Channel, exchange, key string, val T) error {
@@ -56,7 +64,9 @@ func DeclareAndBind(
 		exclusive = false
 	}
 
-	queue, err := ch.QueueDeclare(queueName, durable, autoDelete, exclusive, false, nil)
+	queue, err := ch.QueueDeclare(queueName, durable, autoDelete, exclusive, false, amqp.Table{
+		"x-dead-letter-exchange": "battleofworlds_dlx",
+	})
 
 	if err != nil {
 		fmt.Println("queue declare error ", err)
@@ -80,7 +90,7 @@ func SubscribeJSON[T any](
 	queueName,
 	key string,
 	queueType SimpleQueueType,
-	handler func(T),
+	handler func(T) AckType,
 ) error {
 	ch, _, err := DeclareAndBind(conn, exchange, queueName, key, queueType)
 
@@ -101,7 +111,19 @@ func SubscribeJSON[T any](
 		for ampqDelivery := range ampqDeliveryChan {
 			json.Unmarshal(ampqDelivery.Body, &msg)
 
-			handler(msg)
+			ackType := handler(msg)
+
+			switch ackType {
+			case Ack:
+				ampqDelivery.Ack(false)
+				fmt.Println("Message Acknowleged")
+			case NackRequeue:
+				ampqDelivery.Nack(false, true)
+				fmt.Println("Message Rejected But Requeued")
+			case NackDiscard:
+				ampqDelivery.Nack(false, false)
+				fmt.Println("Message Rejected")
+			}
 
 			ampqDelivery.Ack(false)
 		}

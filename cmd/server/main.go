@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/gob"
 	"fmt"
 	"os"
 	"os/signal"
@@ -27,7 +29,7 @@ func main() {
 
 	routingKey := fmt.Sprintf("%s.%s", "game_logs", "*")
 
-	ch, _, err := pubsub.DeclareAndBind(conn, "battleofworlds_topic", "game_logs", routingKey, pubsub.Durable)
+	ch, _, err := pubsub.DeclareAndBind(conn, "battleofworlds_topic", routing.GameLogSlug, routingKey, pubsub.Durable)
 
 	if err != nil {
 		fmt.Println(err)
@@ -38,10 +40,24 @@ func main() {
 		IsPaused: true,
 	})
 
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
+	pubsub.SubscribeGob(conn, routing.ExchangeBattleWorldsTopic, routing.GameLogSlug, "#", pubsub.Durable, func(msg routing.GameLog) pubsub.AckType {
+		defer fmt.Print("> ")
+		fmt.Println(msg)
+		gamelogic.WriteLog(msg)
+		return pubsub.Ack
+	}, func(b []byte) (routing.GameLog, error) {
+		var gl routing.GameLog
+		decoder := gob.NewDecoder(bytes.NewBuffer(b))
+
+		err := decoder.Decode(&gl)
+
+		if err != nil {
+			fmt.Println("Inside error")
+			return routing.GameLog{}, err
+		}
+
+		return gl, nil
+	})
 
 	gamelogic.PrintServerHelp()
 
